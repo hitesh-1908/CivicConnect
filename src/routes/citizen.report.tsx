@@ -20,7 +20,6 @@ import { AppShell } from "@/components/civic/AppShell";
 import { MapPanel } from "@/components/civic/MapPanel";
 import { PriorityBadge } from "@/components/civic/Clay";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -36,7 +35,6 @@ import { analyzeIssue, type AiClassification } from "@/lib/ai.functions";
 import {
   CATEGORIES,
   CATEGORY_DEPARTMENT,
-  DEFAULT_CENTER,
   metresBetween,
   textSimilarity,
   type Priority,
@@ -65,7 +63,6 @@ export const Route = createFileRoute("/citizen/report")({
 
 const schema = z.object({
   description: z.string().trim().min(15, "Describe the issue in at least 15 characters").max(2000),
-  address: z.string().trim().max(300).optional(),
   category: z.string().min(1),
 });
 
@@ -80,8 +77,7 @@ function ReportPage() {
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [description, setDescription] = useState("");
-  const [address, setAddress] = useState("");
-  const [position, setPosition] = useState(DEFAULT_CENTER);
+  const [position, setPosition] = useState<{ lat: number; lng: number } | null>(null);
   const [locating, setLocating] = useState(false);
   const [analysis, setAnalysis] = useState<AiClassification | null>(null);
   const [category, setCategory] = useState<string>("");
@@ -97,12 +93,17 @@ function ReportPage() {
     [],
   );
 
+  useEffect(() => {
+    useMyLocation();
+  }, []);
+
   function pickFile(next: File | null) {
     if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
     setFile(next);
     if (next) {
       objectUrl.current = URL.createObjectURL(next);
       setPreview(objectUrl.current);
+      if (!position) useMyLocation();
     } else {
       objectUrl.current = null;
       setPreview(null);
@@ -112,7 +113,7 @@ function ReportPage() {
 
   function useMyLocation() {
     if (!("geolocation" in navigator)) {
-      toast.error("Location isn't available in this browser — drag the map pin instead.");
+      toast.error("Location isn't available in this browser.");
       return;
     }
     setLocating(true);
@@ -120,11 +121,11 @@ function ReportPage() {
       (pos) => {
         setPosition({ lat: pos.coords.latitude, lng: pos.coords.longitude });
         setLocating(false);
-        toast.success("Location captured. Drag the pin to fine-tune it.");
+        toast.success("Current GPS location captured.");
       },
       () => {
         setLocating(false);
-        toast.error("Couldn't read your location. Drag the map pin to the right spot.");
+        toast.error("Location permission is required to report an issue.");
       },
       { enableHighAccuracy: true, timeout: 10000 },
     );
@@ -143,7 +144,7 @@ function ReportPage() {
         imageBase64 = await blobToDataUrl(await compressImage(file, 1024, 0.7));
       }
       const result = await runAnalysis({
-        data: { description: parsed.data, imageBase64, address: address.trim() || undefined },
+        data: { description: parsed.data, imageBase64 },
       });
       setAnalysis(result);
       setCategory(result.category);
@@ -157,7 +158,7 @@ function ReportPage() {
   }
 
   const possibleDuplicates = (myIssues ?? []).filter((i: IssueRow) => {
-    if (["resolved", "verified"].includes(i.status)) return false;
+    if (!position || ["resolved", "verified"].includes(i.status)) return false;
     const near =
       i.latitude != null &&
       i.longitude != null &&
@@ -168,9 +169,13 @@ function ReportPage() {
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!user) return;
+    if (!position) {
+      toast.error("Current GPS location is required. Please allow location access.");
+      useMyLocation();
+      return;
+    }
     const parsed = schema.safeParse({
       description,
-      address,
       category: category || analysis?.category || "",
     });
     if (!parsed.success) {
@@ -203,7 +208,7 @@ function ReportPage() {
           category: parsed.data.category,
           priority,
           status: analysis ? "ai_analyzed" : "reported",
-          address: parsed.data.address || null,
+          address: null,
           latitude: position.lat,
           longitude: position.lng,
           image_url: imagePath,
@@ -313,17 +318,6 @@ function ReportPage() {
               />
               <p className="text-xs text-subtle-foreground">{description.length}/2000</p>
             </div>
-            <div className="mt-4 space-y-2">
-              <Label htmlFor="address">Landmark or address (optional)</Label>
-              <Input
-                id="address"
-                maxLength={300}
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
-                placeholder="Opposite 4th Cross, MG Road"
-                className="clay-inset h-12 border-0"
-              />
-            </div>
             <Button
               type="button"
               size="lg"
@@ -348,18 +342,19 @@ function ReportPage() {
                 disabled={locating}
               >
                 {locating ? <Loader2 className="size-4 animate-spin" /> : <Crosshair className="size-4" />}
-                Use my location
+                {position ? "Refresh current location" : "Capture current location"}
               </Button>
               <p className="text-xs text-subtle-foreground">
                 <MapPin className="mr-1 inline size-3.5" />
-                {position.lat.toFixed(5)}, {position.lng.toFixed(5)} — tap or drag the pin to adjust
+                {position
+                  ? `${position.lat.toFixed(5)}, ${position.lng.toFixed(5)} — locked to your current GPS location`
+                  : "Waiting for your current GPS location…"}
               </p>
             </div>
             <div className="mt-4 h-72 overflow-hidden rounded-3xl">
               <MapPanel
-                center={position}
+                {...(position ? { center: position } : {})}
                 draggableMarker={position}
-                onMarkerMove={setPosition}
                 zoom={16}
               />
             </div>

@@ -125,19 +125,22 @@ export default function CivicMap({
           iconSize: [22, 22],
           iconAnchor: [11, 11],
         });
+        const canMove = Boolean(moveRef.current);
         pinRef.current = L.marker([draggableMarker.lat, draggableMarker.lng], {
-          draggable: true,
+          draggable: canMove,
           icon,
-          keyboard: true,
-          title: "Drag to adjust the exact issue location",
+          keyboard: canMove,
+          title: canMove ? "Drag to adjust the exact issue location" : "Current GPS location",
         }).addTo(map);
         pinRef.current.on("dragend", () => {
+          if (!moveRef.current) return;
           const pos = pinRef.current?.getLatLng();
-          if (pos) moveRef.current?.({ lat: pos.lat, lng: pos.lng });
+          if (pos) moveRef.current({ lat: pos.lat, lng: pos.lng });
         });
         map.on("click", (e) => {
+          if (!moveRef.current) return;
           pinRef.current?.setLatLng(e.latlng);
-          moveRef.current?.({ lat: e.latlng.lat, lng: e.latlng.lng });
+          moveRef.current({ lat: e.latlng.lat, lng: e.latlng.lng });
         });
       } else {
         pinRef.current.setLatLng([draggableMarker.lat, draggableMarker.lng]);
